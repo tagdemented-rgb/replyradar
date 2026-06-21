@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(Get-ChildItem -Path \"C:\\\\Users\\\\Gaming Guru\\\\Desktop\\\\replyradar\" -Recurse -Depth 3 | Where-Object { -not $_.FullName.Contains\\(\"node_modules\"\\) -and -not $_.FullName.Contains\\(\".next\"\\) } | Select-Object FullName)",
+      "PowerShell(Select-String -Path \"C:\\\\Users\\\\Gaming Guru\\\\Desktop\\\\replyradar\\\\node_modules\\\\ai\\\\dist\\\\index.d.ts\" -Pattern \"generateObject\" | Select-Object -First 5 | ForEach-Object { $_.Line })",
+      "PowerShell(Select-String -Path \"C:\\\\Users\\\\Gaming Guru\\\\Desktop\\\\replyradar\\\\node_modules\\\\ai\\\\dist\\\\index.d.ts\" -Pattern \"function generateObject\" -Context 0,5 | Select-Object -First 3 | ForEach-Object { $_.Line; $_.Context.PostContext })",
+      "Skill(run)",
+      "PowerShell($env:OPENAI_API_KEY = \"placeholder\"; Set-Location \"C:\\\\Users\\\\Gaming Guru\\\\Desktop\\\\replyradar\"; Start-Process -FilePath \"npm\" -ArgumentList \"run\", \"dev\" -RedirectStandardOutput \"C:\\\\Temp\\\\replyradar-dev.log\" -RedirectStandardError \"C:\\\\Temp\\\\replyradar-dev-err.log\" -PassThru -WindowStyle Hidden | Select-Object Id)",
+      "PowerShell($npmPath = \\(Get-Command npm -ErrorAction SilentlyContinue\\).Source; Write-Host \"npm: $npmPath\"; $nodePath = \\(Get-Command node -ErrorAction SilentlyContinue\\).Source; Write-Host \"node: $nodePath\")",
+      "Bash(npm run *)",
+      "Bash(echo \"PID=$!\")",
+      "Bash(curl -sf http://localhost:3000 -o /dev/null -w \"%{http_code}\")",
+      "Bash(curl -sf http://localhost:3000/ -o /dev/null -w \"homepage: %{http_code}\\\\n\")",
+      "Bash(curl -s -X POST http://localhost:3000/api/analyze-lead -H 'Content-Type: application/json' -d '{}')",
+      "Bash(python3 -m json.tool)"
+    ]
+  }
+}
