@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -11,6 +11,42 @@ import {
 } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
+
+// ─── Web Speech API types (not in TypeScript's standard DOM lib) ──────────────
+
+interface SR extends EventTarget {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: SREvent) => void) | null;
+  onerror: ((ev: SRError) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+interface SREvent extends Event {
+  resultIndex: number;
+  results: SRResultList;
+}
+interface SRResultList {
+  length: number;
+  [index: number]: SRResult;
+}
+interface SRResult {
+  isFinal: boolean;
+  [index: number]: { transcript: string; confidence: number };
+}
+interface SRError extends Event {
+  error: string;
+}
+type SRCtor = new () => SR;
+
+declare global {
+  interface Window {
+    SpeechRecognition?: SRCtor;
+    webkitSpeechRecognition?: SRCtor;
+  }
+}
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -124,7 +160,99 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [columns, setColumns] = useState<Column[]>(INITIAL_COLUMNS);
   const [copied, setCopied] = useState(false);
+
+  // ── Voice state ─────────────────────────────────────────────────────────────
+  // null = not yet determined (avoids SSR mismatch), true/false after mount
+  const [voiceSupported, setVoiceSupported] = useState<boolean | null>(null);
+  const [listening, setListening] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const recognitionRef = useRef<SR | null>(null);
+
   const demoRef = useRef<HTMLDivElement>(null);
+
+  // Detect Web Speech API support after mount (client-side only)
+  useEffect(() => {
+    setVoiceSupported(
+      typeof window !== 'undefined' &&
+        ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window),
+    );
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, []);
+
+  // ── Voice handlers ──────────────────────────────────────────────────────────
+
+  const startListening = () => {
+    setVoiceError(null);
+    const Ctor = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    if (!Ctor) return;
+
+    const recognition = new Ctor();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = 'en-US';
+
+    recognition.onresult = (ev: SREvent) => {
+      let interimText = '';
+      let finalText = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const t = ev.results[i][0].transcript;
+        if (ev.results[i].isFinal) {
+          finalText += t;
+        } else {
+          interimText += t;
+        }
+      }
+      if (finalText) {
+        setMessage((prev) => (prev ? prev + ' ' : '') + finalText.trim());
+      }
+      setInterimTranscript(interimText);
+    };
+
+    recognition.onerror = (ev: SRError) => {
+      if (ev.error === 'not-allowed') {
+        setVoiceError(
+          'Microphone access was denied. Allow mic access in your browser settings and try again.',
+        );
+      } else if (ev.error === 'no-speech') {
+        setVoiceError('No speech detected. Try speaking closer to your microphone.');
+      } else {
+        setVoiceError('Could not capture audio. Please try again.');
+      }
+      setListening(false);
+      setInterimTranscript('');
+    };
+
+    recognition.onend = () => {
+      setListening(false);
+      setInterimTranscript('');
+    };
+
+    try {
+      recognition.start();
+      recognitionRef.current = recognition;
+      setListening(true);
+    } catch {
+      setVoiceError('Could not start voice input. Please try again.');
+    }
+  };
+
+  const stopListening = () => {
+    recognitionRef.current?.stop();
+    // onend callback updates listening → false
+  };
+
+  const toggleListening = () => {
+    if (listening) {
+      stopListening();
+    } else {
+      startListening();
+    }
+  };
+
+  // ── Existing handlers ───────────────────────────────────────────────────────
 
   const scrollToDemo = () => {
     demoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -151,7 +279,6 @@ export default function Home() {
       const data: AnalysisResult = await res.json();
       setResult(data);
 
-      // Add to "Needs Reply" column
       const newCard: LeadCard = {
         id: `lead-${Date.now()}`,
         service_requested: data.service_requested,
@@ -188,33 +315,34 @@ export default function Home() {
     setError(null);
   };
 
+  // Textarea display: append live interim transcript while listening
+  const textareaDisplayValue =
+    listening && interimTranscript
+      ? (message ? message + ' ' : '') + interimTranscript
+      : message;
+
   return (
     <div className="min-h-screen bg-background font-sans">
 
       {/* ── LANDING SECTION ─────────────────────────────────────────────── */}
       <section className="relative overflow-hidden border-b border-border">
-        {/* Subtle gradient wash */}
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-muted/60 to-background" />
 
         <div className="relative mx-auto max-w-4xl px-6 py-24 sm:py-32 text-center">
-          {/* Eyebrow */}
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-border bg-background px-4 py-1.5 text-xs font-medium text-muted-foreground shadow-sm">
             <span className="size-1.5 rounded-full bg-green-500" />
             Free beta · Local service businesses
           </div>
 
-          {/* Headline */}
           <h1 className="mb-5 text-4xl font-semibold tracking-tight sm:text-5xl md:text-6xl text-foreground">
             Turn messy DMs into<br className="hidden sm:block" /> booked customers.
           </h1>
 
-          {/* Subheadline */}
           <p className="mx-auto mb-8 max-w-2xl text-lg leading-relaxed text-muted-foreground">
             ReplyRadar helps detailers and local service businesses turn customer messages into quote
             drafts, next steps, and follow-up reminders.
           </p>
 
-          {/* CTA */}
           <div className="flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
             <Button
               size="lg"
@@ -233,7 +361,6 @@ export default function Home() {
             </a>
           </div>
 
-          {/* Pricing note */}
           <p className="mt-6 text-xs text-muted-foreground">
             Free beta for local detailers / tint shops. Paid plans may start around $49/month later.
           </p>
@@ -249,30 +376,95 @@ export default function Home() {
           </p>
         </div>
 
-        {/* Sample message shortcuts */}
-        <div className="mb-4 flex flex-wrap gap-2">
-          <span className="text-xs text-muted-foreground self-center mr-1">Try a sample:</span>
-          {SAMPLE_MESSAGES.map((s, i) => (
+        {/* Sample shortcuts + mic button */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">Try a sample:</span>
+            {SAMPLE_MESSAGES.map((s, i) => (
+              <button
+                key={i}
+                onClick={() => useSample(s)}
+                disabled={listening}
+                className="rounded-full border border-border bg-muted/50 px-3 py-1 text-xs text-muted-foreground hover:bg-muted transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Sample {i + 1}
+              </button>
+            ))}
+          </div>
+
+          {/* Mic button — only after client-side detection confirms support */}
+          {voiceSupported === true && (
             <button
-              key={i}
-              onClick={() => useSample(s)}
-              className="rounded-full border border-border bg-muted/50 px-3 py-1 text-xs text-muted-foreground hover:bg-muted transition-colors cursor-pointer"
+              onClick={toggleListening}
+              disabled={loading}
+              aria-label={listening ? 'Stop listening' : 'Start voice input'}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                listening
+                  ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100'
+                  : 'border-border bg-muted/50 text-muted-foreground hover:bg-muted'
+              }`}
             >
-              Sample {i + 1}
+              {listening ? (
+                <>
+                  <span className="relative flex size-2">
+                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-red-400 opacity-75" />
+                    <span className="relative inline-flex size-2 rounded-full bg-red-500" />
+                  </span>
+                  Stop listening
+                </>
+              ) : (
+                <>
+                  <svg
+                    className="size-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                    <line x1="12" y1="19" x2="12" y2="23" />
+                    <line x1="8" y1="23" x2="16" y2="23" />
+                  </svg>
+                  Speak inquiry
+                </>
+              )}
             </button>
-          ))}
+          )}
         </div>
 
-        {/* Textarea */}
+        {/* Textarea — shows typed text + live interim transcript while listening */}
         <Textarea
-          placeholder='e.g. "hey do u guys do tints?? i need full car done ASAP im in the north side how much"'
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          className="mb-1 min-h-32 resize-none text-sm"
-          disabled={loading}
+          placeholder={
+            listening
+              ? 'Listening… speak your customer inquiry'
+              : 'e.g. "hey do u guys do tints?? i need full car done ASAP im in the north side how much"'
+          }
+          value={textareaDisplayValue}
+          onChange={(e) => {
+            if (!listening) setMessage(e.target.value);
+          }}
+          className={`mb-1 min-h-32 resize-none text-sm transition-colors ${
+            listening ? 'border-red-300 bg-red-50/30 focus-visible:border-red-400' : ''
+          }`}
+          disabled={loading || listening}
         />
 
-        {/* Privacy note */}
+        {/* Listening status indicator */}
+        {listening && (
+          <div className="mb-1 flex items-center gap-2 text-xs text-red-600">
+            <span className="relative flex size-1.5">
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-red-400 opacity-75" />
+              <span className="relative inline-flex size-1.5 rounded-full bg-red-500" />
+            </span>
+            Listening… speak clearly, then click &ldquo;Stop listening&rdquo; when done.
+          </div>
+        )}
+
+        {/* Privacy + demo notes */}
         <p className="mb-1 text-xs text-muted-foreground">
           Privacy Note: Do not paste payment info, passwords, or highly sensitive personal data.
         </p>
@@ -280,10 +472,32 @@ export default function Home() {
           Demo Note: Messages are analyzed live and not saved in this demo.
         </p>
 
-        {/* Submit */}
+        {/* Voice not supported note */}
+        {voiceSupported === false && (
+          <p className="mb-4 text-xs text-muted-foreground">
+            Voice input works best in Chrome. Type your message above to continue.
+          </p>
+        )}
+
+        {/* Voice error */}
+        {voiceError && (
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
+            <svg
+              className="mt-0.5 size-3.5 shrink-0"
+              viewBox="0 0 16 16"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zM7.25 4.75a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0v-3.5zm.75 7a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5z" />
+            </svg>
+            <span>{voiceError}</span>
+          </div>
+        )}
+
+        {/* Analyze button — also disabled while listening */}
         <Button
           onClick={analyzeLead}
-          disabled={loading || !message.trim()}
+          disabled={loading || listening || !message.trim()}
           className="w-full h-11 rounded-lg text-sm font-medium"
         >
           {loading ? (
@@ -299,7 +513,7 @@ export default function Home() {
           )}
         </Button>
 
-        {/* Error */}
+        {/* API error */}
         {error && (
           <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
             {error}
@@ -313,9 +527,7 @@ export default function Home() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <CardTitle className="text-base">{result.service_requested}</CardTitle>
-                  <CardDescription className="mt-0.5">
-                    Lead analysis
-                  </CardDescription>
+                  <CardDescription className="mt-0.5">Lead analysis</CardDescription>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Badge variant="outline" className="text-xs">
@@ -414,7 +626,6 @@ export default function Home() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {columns.map((col) => (
               <div key={col.id} className="flex flex-col gap-3">
-                {/* Column header */}
                 <div className="flex items-center justify-between rounded-lg border border-border bg-muted/50 px-3 py-2">
                   <span className="text-sm font-medium">{col.title}</span>
                   <span className="flex size-5 items-center justify-center rounded-full bg-background text-xs font-semibold ring-1 ring-border">
@@ -422,7 +633,6 @@ export default function Home() {
                   </span>
                 </div>
 
-                {/* Cards */}
                 <div className="flex flex-col gap-2">
                   {col.cards.length === 0 && (
                     <div className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
